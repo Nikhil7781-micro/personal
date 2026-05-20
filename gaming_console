@@ -1,0 +1,499 @@
+/*
+   ==========================================
+        ESP32 HANDHELD GAMING CONSOLE
+   ==========================================
+
+   Features:
+   - TFT Game Menu
+   - Mario Platform Game
+   - Shooting Arena
+   - Racing Game using MPU6050
+   - Push Button Controls
+   - Good Graphics
+   - ESP32 + ILI9341 + MPU6050
+
+   Display: ILI9341 320x240 SPI TFT
+   Board: ESP32 Dev Module
+
+   ==========================================
+   CONNECTIONS
+   ==========================================
+
+   TFT DISPLAY
+   ----------------
+   VCC  -> 3.3V
+   GND  -> GND
+   CS   -> GPIO 15
+   RST  -> GPIO 4
+   DC   -> GPIO 2
+   MOSI -> GPIO 23
+   SCK  -> GPIO 18
+   MISO -> GPIO 19
+   LED  -> 3.3V
+
+   MPU6050
+   ----------------
+   VCC -> 3.3V
+   GND -> GND
+   SDA -> GPIO 21
+   SCL -> GPIO 22
+
+   BUTTONS
+   ----------------
+   UP     -> GPIO 32
+   DOWN   -> GPIO 33
+   LEFT   -> GPIO 25
+   RIGHT  -> GPIO 26
+   A      -> GPIO 27
+   B      -> GPIO 14
+
+   Connect other side of buttons to GND
+
+   ==========================================
+   LIBRARIES REQUIRED
+   ==========================================
+
+   TFT_eSPI
+   Adafruit MPU6050
+   Adafruit GFX
+   Adafruit BusIO
+
+   ==========================================
+*/
+
+#include <TFT_eSPI.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+
+TFT_eSPI tft = TFT_eSPI();
+Adafruit_MPU6050 mpu;
+
+// ================= BUTTON PINS =================
+#define BTN_UP     32
+#define BTN_DOWN   33
+#define BTN_LEFT   25
+#define BTN_RIGHT  26
+#define BTN_A      27
+#define BTN_B      14
+
+// ================= GAME VARIABLES =================
+
+int menuIndex = 0;
+
+float gyroX = 0;
+
+// ---------- Mario ----------
+int marioX = 40;
+int marioY = 170;
+int marioVelY = 0;
+bool jumping = false;
+
+int coinX = 220;
+int coinY = 170;
+
+int enemyX = 260;
+
+// ---------- Shooter ----------
+int playerX = 150;
+int bulletX = 0;
+int bulletY = -20;
+bool bulletActive = false;
+
+int enemySX = 120;
+int enemySY = 40;
+
+// ---------- Racing ----------
+int carX = 140;
+int roadOffset = 0;
+
+// ==================================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  pinMode(BTN_UP, INPUT_PULLUP);
+  pinMode(BTN_DOWN, INPUT_PULLUP);
+  pinMode(BTN_LEFT, INPUT_PULLUP);
+  pinMode(BTN_RIGHT, INPUT_PULLUP);
+  pinMode(BTN_A, INPUT_PULLUP);
+  pinMode(BTN_B, INPUT_PULLUP);
+
+  tft.init();
+  tft.setRotation(1);
+  tft.fillScreen(TFT_BLACK);
+
+  Wire.begin();
+
+  if (!mpu.begin()) {
+
+    tft.setTextColor(TFT_RED);
+    tft.setTextSize(2);
+    tft.setCursor(30,100);
+    tft.println("MPU6050 NOT FOUND");
+
+    while (1);
+  }
+
+  bootAnimation();
+}
+
+// ==================================================
+
+void loop() {
+
+  menuScreen();
+
+  if (!digitalRead(BTN_UP)) {
+    menuIndex--;
+    delay(180);
+  }
+
+  if (!digitalRead(BTN_DOWN)) {
+    menuIndex++;
+    delay(180);
+  }
+
+  if (menuIndex < 0) menuIndex = 2;
+  if (menuIndex > 2) menuIndex = 0;
+
+  if (!digitalRead(BTN_A)) {
+
+    delay(200);
+
+    switch (menuIndex) {
+
+      case 0:
+        marioGame();
+        break;
+
+      case 1:
+        shooterGame();
+        break;
+
+      case 2:
+        racingGame();
+        break;
+    }
+  }
+}
+
+// ==================================================
+// BOOT ANIMATION
+// ==================================================
+
+void bootAnimation() {
+
+  tft.fillScreen(TFT_BLACK);
+
+  for (int i = 0; i < 320; i += 10) {
+
+    tft.drawRect(i / 2, i / 4, i, i / 2, TFT_CYAN);
+    delay(20);
+  }
+
+  tft.setTextColor(TFT_YELLOW);
+  tft.setTextSize(3);
+
+  tft.setCursor(40, 100);
+  tft.println("ESP32 CONSOLE");
+
+  delay(1500);
+}
+
+// ==================================================
+// MENU
+// ==================================================
+
+void menuScreen() {
+
+  tft.fillScreen(TFT_NAVY);
+
+  tft.setTextColor(TFT_YELLOW);
+  tft.setTextSize(3);
+  tft.setCursor(30, 20);
+  tft.println("GAME CONSOLE");
+
+  String menu[3] = {
+    "MARIO",
+    "SHOOTER",
+    "RACING"
+  };
+
+  for (int i = 0; i < 3; i++) {
+
+    if (i == menuIndex)
+      tft.setTextColor(TFT_GREEN);
+    else
+      tft.setTextColor(TFT_WHITE);
+
+    tft.fillRoundRect(60, 80 + i * 45, 200, 35, 8, TFT_DARKGREY);
+
+    tft.setCursor(100, 90 + i * 45);
+    tft.println(menu[i]);
+  }
+}
+
+// ==================================================
+// MARIO GAME
+// ==================================================
+
+void marioGame() {
+
+  marioX = 40;
+  marioY = 170;
+
+  while (1) {
+
+    tft.fillScreen(TFT_CYAN);
+
+    // Clouds
+    tft.fillCircle(60,40,20,TFT_WHITE);
+    tft.fillCircle(80,40,20,TFT_WHITE);
+
+    // Ground
+    tft.fillRect(0, 200, 320, 40, TFT_GREEN);
+
+    // Coin
+    tft.fillCircle(coinX, coinY, 10, TFT_YELLOW);
+
+    // Enemy
+    tft.fillRect(enemyX, 175, 25, 25, TFT_BROWN);
+
+    // Controls
+    if (!digitalRead(BTN_LEFT))
+      marioX -= 4;
+
+    if (!digitalRead(BTN_RIGHT))
+      marioX += 4;
+
+    // Jump
+    if (!digitalRead(BTN_A) && !jumping) {
+
+      marioVelY = -16;
+      jumping = true;
+    }
+
+    marioVelY += 1;
+    marioY += marioVelY;
+
+    if (marioY >= 170) {
+
+      marioY = 170;
+      marioVelY = 0;
+      jumping = false;
+    }
+
+    // Mario body
+    tft.fillRect(marioX, marioY, 22, 30, TFT_RED);
+
+    // Mario head
+    tft.fillCircle(marioX + 11, marioY - 5, 10, TFT_YELLOW);
+
+    // Coin collision
+    if (abs(marioX - coinX) < 20) {
+
+      coinX = random(100, 280);
+    }
+
+    // Enemy movement
+    enemyX -= 2;
+
+    if (enemyX < -20)
+      enemyX = 320;
+
+    // Game over collision
+    if (abs(marioX - enemyX) < 20 &&
+        abs(marioY - 175) < 20) {
+
+      gameOver();
+      return;
+    }
+
+    delay(20);
+
+    // Exit
+    if (!digitalRead(BTN_B)) {
+      delay(300);
+      return;
+    }
+  }
+}
+
+// ==================================================
+// SHOOTER GAME
+// ==================================================
+
+void shooterGame() {
+
+  playerX = 150;
+
+  while (1) {
+
+    tft.fillScreen(TFT_BLACK);
+
+    // Stars
+    for(int i=0;i<30;i++) {
+      tft.drawPixel(random(320), random(240), TFT_WHITE);
+    }
+
+    // Controls
+    if (!digitalRead(BTN_LEFT))
+      playerX -= 5;
+
+    if (!digitalRead(BTN_RIGHT))
+      playerX += 5;
+
+    // Player ship
+    tft.fillTriangle(
+      playerX, 200,
+      playerX + 15, 170,
+      playerX + 30, 200,
+      TFT_BLUE
+    );
+
+    // Enemy
+    tft.fillRect(enemySX, enemySY, 30, 20, TFT_RED);
+
+    enemySX += 2;
+
+    if(enemySX > 320)
+      enemySX = -30;
+
+    // Shooting
+    if (!digitalRead(BTN_A) && !bulletActive) {
+
+      bulletX = playerX + 15;
+      bulletY = 170;
+      bulletActive = true;
+    }
+
+    if (bulletActive) {
+
+      tft.fillRect(bulletX, bulletY, 4, 10, TFT_YELLOW);
+
+      bulletY -= 8;
+
+      if (bulletY < 0)
+        bulletActive = false;
+
+      // Hit detection
+      if (bulletX > enemySX &&
+          bulletX < enemySX + 30 &&
+          bulletY < enemySY + 20) {
+
+        explosion(enemySX, enemySY);
+
+        enemySX = random(20,280);
+        bulletActive = false;
+      }
+    }
+
+    delay(20);
+
+    if (!digitalRead(BTN_B)) {
+      delay(300);
+      return;
+    }
+  }
+}
+
+// ==================================================
+// RACING GAME
+// ==================================================
+
+void racingGame() {
+
+  carX = 140;
+
+  while (1) {
+
+    sensors_event_t a, g, temp;
+    mpu.getEvent(&a, &g, &temp);
+
+    gyroX = g.gyro.x;
+
+    tft.fillScreen(TFT_GREEN);
+
+    // Road
+    tft.fillRect(50, 0, 220, 240, TFT_DARKGREY);
+
+    // Road animation
+    roadOffset += 10;
+
+    if (roadOffset > 40)
+      roadOffset = 0;
+
+    for (int i = -40; i < 240; i += 40) {
+
+      tft.fillRect(155, i + roadOffset, 10, 20, TFT_WHITE);
+    }
+
+    // Steering using MPU6050
+    carX += gyroX * 3;
+
+    if (!digitalRead(BTN_LEFT))
+      carX -= 4;
+
+    if (!digitalRead(BTN_RIGHT))
+      carX += 4;
+
+    if (carX < 60)
+      carX = 60;
+
+    if (carX > 230)
+      carX = 230;
+
+    // Car body
+    tft.fillRect(carX, 170, 35, 60, TFT_RED);
+
+    // Windows
+    tft.fillRect(carX + 7, 180, 20, 15, TFT_CYAN);
+
+    // Wheels
+    tft.fillCircle(carX + 5, 180, 5, TFT_BLACK);
+    tft.fillCircle(carX + 30, 180, 5, TFT_BLACK);
+
+    tft.fillCircle(carX + 5, 220, 5, TFT_BLACK);
+    tft.fillCircle(carX + 30, 220, 5, TFT_BLACK);
+
+    delay(25);
+
+    if (!digitalRead(BTN_B)) {
+      delay(300);
+      return;
+    }
+  }
+}
+
+// ==================================================
+// EXPLOSION EFFECT
+// ==================================================
+
+void explosion(int x, int y) {
+
+  for(int r=5;r<30;r+=5) {
+
+    tft.drawCircle(x+15,y+10,r,TFT_YELLOW);
+    delay(30);
+  }
+}
+
+// ==================================================
+// GAME OVER SCREEN
+// ==================================================
+
+void gameOver() {
+
+  tft.fillScreen(TFT_BLACK);
+
+  tft.setTextColor(TFT_RED);
+  tft.setTextSize(4);
+
+  tft.setCursor(70,100);
+  tft.println("GAME OVER");
+
+  delay(2000);
+}
